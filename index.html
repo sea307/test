@@ -93,7 +93,7 @@ nav button[aria-pressed=true]{background:none;color:var(--sleep);border-top-colo
 dialog{width:min(92vw,460px);background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px}
 dialog::backdrop{background:#0007}
 menu{justify-content:flex-end}
-#toast{position:fixed;left:12px;right:12px;bottom:calc(64px + env(safe-area-inset-bottom,0px));text-align:center;pointer-events:none;font-weight:700}
+#toast{position:fixed;left:12px;right:12px;bottom:calc(140px + env(safe-area-inset-bottom,0px));text-align:center;pointer-events:none;font-weight:700}
 #toast span{background:var(--ink);color:var(--bg);border-radius:8px;padding:6px 12px}
 [hidden]{display:none!important}
 .run{display:flex;gap:10px;align-items:center;border:2px solid var(--study);border-radius:12px;padding:8px 10px;margin-bottom:8px}
@@ -101,6 +101,7 @@ menu{justify-content:flex-end}
 .run small{display:block}
 .run strong{font-size:28px;color:var(--study)}
 .alert{border:2px solid var(--note);border-radius:12px;padding:8px 12px;margin:0 0 10px;font-size:13px}
+#runbar{position:fixed;left:8px;right:8px;bottom:calc(60px + env(safe-area-inset-bottom,0px));margin:0;background:var(--card);box-shadow:0 2px 12px #0004}
 </style>
 </head>
 <body>
@@ -134,6 +135,7 @@ menu{justify-content:flex-end}
   </div>
 </div>
 </main>
+<div id="runbar" class="run" hidden></div>
 <nav><button data-tab="0" aria-pressed="true">記録</button><button data-tab="3" aria-pressed="false">予定</button><button data-tab="1" aria-pressed="false">統計</button><button data-tab="2" aria-pressed="false">設定</button></nav>
 <dialog id="sheet"></dialog>
 <div id="toast" aria-live="polite"></div>
@@ -163,7 +165,7 @@ const ok=()=>ready||(msg('読み込み中です。少し待ってください'),
 
 /* 保存: 月ごとに1ドキュメント */
 function persist(keys){
-  if(!col){try{localStorage.setItem('nemuri',JSON.stringify({R,items,C}))}catch{msg('保存できませんでした')}return}
+  if(!col){saveLocal();return}
   for(const k of new Set(keys)){
     const r=R.filter(x=>mk(x)===k),data=k==='cfg'?{items:[...items],C}:{r};
     pending++;
@@ -241,7 +243,7 @@ function render(){
   $('#cat').innerHTML=`<option value="n:">メモ</option>${og('参考書',books().map(x=>x.n),'s')}${og('生活',C.life,'l')}${og('記録項目',items,'n')}`;
   $('#cat').value=sel;if(!$('#cat').value)$('#cat').value='n:';
   goalsView();
-  statusView();weekView();stats();study();exam();timers();planView();
+  statusView();weekView();stats();study();exam();timers();planView();bar();
 }
 
 function open(html){const s=$('#sheet');s.innerHTML=html+'<p id="err" role="alert"></p>';if(!s.open)s.showModal();s.scrollTop=0;$('#cancel').onclick=()=>s.close()}
@@ -301,7 +303,7 @@ function migrate(){ // 旧「教科」欄を参考書に引き継ぐ(初期の5�
 }
 function timers(){
   const n=running(),chip=(attr,label,on)=>`<button ${attr} aria-pressed="${!!on}">${esc(label)}</button>`;
-  $('#timers').innerHTML=`${n?`<div class="run"><span><b>${esc(nameOf(n))}</b><small>${md(n.t)} ${hm(n.t)}開始</small></span><strong data-since="${n.t}">${clock(Date.now()-n.t)}</strong><button data-stop class="primary">終了</button></div>`:''}<small>勉強</small><div class="chips">${books().map(x=>chip(`data-go="${esc(x.id)}"`,x.n,n&&n.st&&ofBook(n,x))).join('')}<button data-addtask>＋参考書</button></div><small>生活</small><div class="chips">${C.life.map(k=>chip(`data-act="${esc(k)}" data-st="0"`,k,n&&!n.st&&n.a===k)).join('')}<button data-cfg>編集</button></div>`;
+  $('#timers').innerHTML=`<small>勉強</small><div class="chips">${books().map(x=>chip(`data-go="${esc(x.id)}"`,x.n,n&&n.st&&ofBook(n,x))).join('')}<button data-addtask>＋参考書</button></div><small>生活</small><div class="chips">${C.life.map(k=>chip(`data-act="${esc(k)}" data-st="0"`,k,n&&!n.st&&n.a===k)).join('')}<button data-cfg>編集</button></div>`;
 }
 function editAct(r,isNew){
   const list=[...R.filter(x=>x.p&&(!x.ok||x.id===r.pid)).map(x=>[x.n,1,x.id]),...C.life.map(k=>[k,0])];
@@ -493,23 +495,50 @@ function bulk(){
     persist(keys);render();$('#sheet').close();
   };
 }
-function loadLocal(){try{const d=JSON.parse(localStorage.getItem('nemuri'));if(d&&d.R){R=d.R;items=d.items||items;C={...C,...d.C}}}catch{}}
+// 端末内に二重で保存し(IndexedDBはstrictですぐ書き込む)、新しい方を読み込む
+let durable=false,lastSaved=0,ver=0;
+const idb=new Promise(res=>{try{const q=indexedDB.open('nemuri',1);q.onupgradeneeded=()=>q.result.createObjectStore('s');q.onsuccess=()=>res(q.result);q.onerror=()=>res(null)}catch{res(null)}});
+function saveLocal(){
+  const data={R,items,C,saved:Date.now()};ver++;durable=false;lastSaved=data.saved;let ls=true;
+  try{localStorage.setItem('nemuri',JSON.stringify(data))}catch{ls=false}
+  const fail=()=>{if(!ls)msg('保存できませんでした')};
+  idb.then(db=>{
+    const tx=db.transaction('s','readwrite',{durability:'strict'});tx.objectStore('s').put(data,'data');
+    tx.oncomplete=()=>{durable=true;const e=$('#sv');if(e)e.textContent='保存済み'};
+    tx.onabort=fail;
+  }).catch(fail);
+}
+async function loadLocal(){
+  const v=ver;let a=null,b=null;
+  try{a=JSON.parse(localStorage.getItem('nemuri'))}catch{}
+  try{const db=await idb;b=await new Promise(res=>{const q=db.transaction('s').objectStore('s').get('data');q.onsuccess=()=>res(q.result);q.onerror=()=>res(null)})}catch{}
+  const d=b&&(!a||(b.saved||0)>(a.saved||0))?b:a;
+  if(v!==ver||!d?.R)return;
+  R=d.R;items=d.items||items;C={...C,...d.C};lastSaved=d.saved||0;durable=true;
+}
 const clock=ms=>{const s=Math.max(0,Math.floor(ms/1000));return `${Math.floor(s/3600)}:${p(Math.floor(s/60)%60)}:${p(s%60)}`};
 function storeInfo(){
   const app=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
-  $('#sinfo').textContent=`保存先: ${col?'Claudeのアカウント':app?'この端末(ホーム画面アプリ)':'この端末(ブラウザ)'}、記録${R.length}件`;
+  $('#sinfo').textContent=`保存先: ${col?'Claudeのアカウント':app?'この端末(ホーム画面アプリ)':'この端末(ブラウザ)'}、記録${R.length}件${lastSaved?`、最終保存 ${md(lastSaved)} ${hm(lastSaved)}`:''}、版3`;
   $('#warn').hidden=!!window.claude||!/Line\/|FBAN|FBAV|Instagram|Twitter|; wv\)/.test(navigator.userAgent);
   $('#warn').textContent='アプリ内ブラウザでは記録が消えることがあります。SafariかChromeで開いてください。';
 }
 // 画面に戻ったら保存内容を読み直す(古い画面のデータで上書きしないため)
-function resume(){if(!ready||document.hidden)return;if(!col)loadLocal();render();storeInfo()}
+function bar(){ // 計測中・睡眠中はどのタブでも下に表示
+  const n=running(),x=n||R.find(r=>r.s!=null&&!r.e),el=$('#runbar');
+  el.hidden=!x;document.body.style.paddingBottom=x?'160px':'';
+  if(!x)return;
+  const t=x.t??x.s;
+  el.innerHTML=`<span><b>${esc(n?nameOf(n):'睡眠中')}</b><small>${hm(t)}開始 <span id="sv">${durable?'保存済み':''}</span></small></span><strong data-since="${t}">${clock(Date.now()-t)}</strong><button ${n?'data-stop':'data-wake'} class="primary">${n?'終了':'起きた'}</button>`;
+}
+async function resume(){if(!ready||document.hidden)return;if(!col)await loadLocal();render();storeInfo()}
 document.addEventListener('visibilitychange',resume);
 addEventListener('pageshow',resume);
 addEventListener('storage',e=>{if(e.key==='nemuri')resume()});
 setInterval(()=>document.querySelectorAll('[data-since]').forEach(el=>el.textContent=clock(Date.now()-el.dataset.since)),1000);
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;const d=b.dataset;
-  if(d.tab){[0,1,2,3].forEach(i=>$('#t'+i).hidden=i!=d.tab);document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-pressed',x===b));scrollTo(0,0)}
+  if(d.tab){try{localStorage.setItem('nemuri-tab',d.tab)}catch{}[0,1,2,3].forEach(i=>$('#t'+i).hidden=i!=d.tab);document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-pressed',x===b));scrollTo(0,0)}
   else if(d.range){range=+d.range;document.querySelectorAll('[data-range]').forEach(x=>x.setAttribute('aria-pressed',x===b));stats();study()}
   else if(d.week){week=Math.min(0,week+ +d.week);weekView()}
   else if(d.cfg!=null){if(ok())config()}
@@ -518,6 +547,7 @@ document.addEventListener('click',e=>{
   else if(d.exams!=null){if(ok())exams()}
   else if(d.top!=null){C.exams.forEach((x,i)=>x.top=i==d.top);saveC();exams()}
   else if(d.rm!=null){if(!d.sure){d.sure=1;b.textContent='もう一度';return}C.exams.splice(+d.rm,1);saveC();exams()}
+  else if(d.wake!=null){$('#main').click()}
   else if(d.stop!=null){if(ok()){const n=running();if(n){const r={...n,z:Date.now()};put(r);editAct(r)}}}
   else if(d.done){if(ok()){const x=R.find(r=>r.id===d.done);put({...x,ok:!x.ok})}}
   else if(d.go){if(ok()){const n=running(),t=Date.now(),x=R.find(r=>r.id===d.go);if(n)put({...n,z:t});if(n&&n.st&&ofBook(n,x))editAct({...n,z:t});else put({id:uid(),t,a:x.n,st:1,pid:x.id})}}
@@ -565,8 +595,8 @@ setTimeout(()=>{if(!ready)msg('読み込みに時間がかかっています')},
     const id=user&&await user.id();
     if(db&&id){col=db.collection('data/users/'+id);col.onSnapshot(apply,()=>msg('読み込めませんでした。開き直してください'));col.get().then(s=>{if(!ready)apply(s)}).catch(()=>{});return}
   }catch{}
-  loadLocal();
-  ready=true;render();storeInfo();msg('この端末の中だけに保存します');
+  await loadLocal();
+  ready=true;render();storeInfo();try{$(`[data-tab="${localStorage.getItem('nemuri-tab')||0}"]`).click()}catch{}msg('この端末の中だけに保存します');
 })();
 </script>
 </body>
