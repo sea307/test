@@ -1,10 +1,11 @@
+
 <!doctype html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ねむり帳</title>
-<meta name="claude:search" content="睡眠時間を記録するアプリ。寝る・起きたのボタンで日時を自動記録し、受験日カウントダウン、教科ごとの勉強タイマー、週表示の24時間タイムライン、睡眠と勉強の統計、自由な項目と日記メモ、テキストやJSONの書き出しができる。睡眠日誌、sleep tracker。">
+<meta name="claude:search" content="睡眠時間を記録するアプリ。寝る・起きたのボタンで日時を自動記録し、受験日カウントダウン、教科ごとの勉強タイマー、日ごと週ごとの目標と進み具合、週表示の24時間タイムライン、睡眠と勉強の統計、自由な項目と日記メモ、テキストやJSONの書き出しができる。睡眠日誌、sleep tracker。">
 <style>
 :root{--bg:#eef0f8;--card:#fff;--ink:#1d2148;--sub:#656a90;--line:#d5d8ea;--sleep:#4d55c9;--note:#a86400;--study:#18794e;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171a35;--card:#22264a;--ink:#e9eaf8;--sub:#a3a7cc;--line:#3a3f6b;--sleep:#959cff;--note:#ffb648;--study:#4fd39a;color-scheme:dark}}
@@ -79,16 +80,26 @@ li small{width:7.5em;text-align:right;color:var(--sub)}
 .ex small{display:block;color:var(--sub)}
 .row.act{border-left-color:var(--study)}
 .row.life{border-left-color:var(--note)}
+.flex select,.flex label{flex:1;width:auto;min-width:0}
+.goal{display:flex;gap:4px;margin-top:4px}
+.goal>button:first-child{width:40px;padding:0;color:var(--line)}
+.goal>button[aria-pressed=true]{background:var(--study);border-color:var(--study);color:var(--bg)}
+.gbody{flex:1;min-width:0;text-align:left;overflow-wrap:anywhere}
+.gbody small{display:block;color:var(--sub)}
+.meter{display:block;height:6px;border-radius:3px;background:var(--line)}
+.meter i{display:block;height:100%;border-radius:3px;background:var(--study)}
+.row.gl{border-left-style:dashed;border-left-color:var(--ink)}
 </style>
 </head>
 <body>
 <main>
 <div id="t0">
   <div id="exam"></div>
+  <div id="goals"></div>
   <div id="now"><div id="label">読み込み中</div><div id="big">–</div><button id="main" class="primary">寝る</button></div>
   <div id="timers"></div>
-  <div id="chips"></div>
-  <div class="flex"><input id="q" placeholder="メモ・数値(空欄でも可)" aria-label="内容"><button id="add">記録</button></div>
+  <div class="flex"><select id="cat" aria-label="分類"></select><input id="len" placeholder="20分 / 13:00〜13:20" aria-label="時間(任意)"></div>
+  <div class="flex"><input id="q" placeholder="メモ・内容" aria-label="内容"><button id="add">記録</button></div>
   <div class="flex week"><button data-week="-1" aria-label="前の週">‹</button><b id="wk"></b><button data-week="1" aria-label="次の週">›</button></div>
   <div class="scale"><span>0時</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
   <div id="days"></div>
@@ -156,8 +167,9 @@ function upsert(r){
 function put(r){persist(upsert(r));render()}
 
 function row(r,l){
-  if(r.a)return `<button class="row ${r.st?'act':'life'}" data-id="${esc(r.id)}">${hm(r.t)}〜${r.z?hm(r.z):''} <b>${esc(r.a)}</b> ${r.z?dur(r.z-r.t):'計測中'}</button>`;
-  if(r.s==null)return `<button class="row note" data-id="${esc(r.id)}">${hm(r.t)} <b>${esc(r.k)}</b> ${esc(r.v)}</button>`;
+  if(r.g)return `<button class="row gl" data-id="${esc(r.id)}">目標 ${esc(r.n)}${r.ok?' (達成)':''}</button>`;
+  if(r.a)return `<button class="row ${r.st?'act':'life'}" data-id="${esc(r.id)}">${hm(r.t)}〜${r.z?hm(r.z):''} <b>${esc(r.a)}</b> ${r.z?dur(r.z-r.t):'計測中'}${r.memo?`<small>${esc(r.memo)}</small>`:''}</button>`;
+  if(r.s==null)return `<button class="row note" data-id="${esc(r.id)}">${hm(r.t)}${r.z?`〜${hm(r.z)}(${dur(r.z-r.t)})`:''} <b>${esc(r.k)}</b> ${esc(r.v)}</button>`;
   const w=awake(r,l);
   return `<button class="row" data-id="${esc(r.id)}">${w!=null?`<small>起床${dur(w)}のあと</small>`:''}${dk(r.s)!==dk(r.e??r.s)?md(r.s)+' ':''}${hm(r.s)}〜${r.e?`${hm(r.e)} <b>(${dur(r.e-r.s)})</b>`:'睡眠中'}${r.memo?`<small>${esc(r.memo)}</small>`:''}</button>`;
 }
@@ -198,24 +210,29 @@ function stats(){
   const card=(k,v)=>`<div>${k}<b>${v}</b></div>`;
   let h=`<div class="cards">${card('1日の平均睡眠',dur(sum(tot)/n))}${card('1日の睡眠回数',(done.length/n).toFixed(1))}${card('平均の連続起床',g.length?dur(sum(g)/g.length):'–')}${card('最長の連続起床',g.length?dur(Math.max(...g)):'–')}</div><small>連続起床は1時間未満の中断を除いて計算</small><h2>睡眠時間(起きた日ごと)</h2>${chart(days,tot.map(v=>v/36e5))}`;
   for(const name of items){
-    const vals=days.map(a=>{const x=R.filter(r=>r.s==null&&r.k===name&&dk(r.t)===dk(a));if(!x.length)return null;const m=x.map(r=>parseFloat(r.v)).filter(v=>!isNaN(v));return !m.length?x.length:/分|回|時間/.test(name)?sum(m):sum(m)/m.length});
+    const vals=days.map(a=>{const x=R.filter(r=>r.s==null&&r.k===name&&dk(r.t)===dk(a));if(!x.length)return null;const m=x.map(r=>isNaN(parseFloat(r.v))&&r.z?(r.z-r.t)/6e4:parseFloat(r.v)).filter(v=>!isNaN(v));return !m.length?x.length:/分|回|時間/.test(name)?sum(m):sum(m)/m.length});
     const v=vals.filter(x=>x!=null);
     if(v.length)h+=`<h2>${esc(name)} <small>記録日の平均 ${(sum(v)/v.length).toFixed(1)}</small></h2>${chart(days,vals,'n')}`;
   }
   $('#stats').innerHTML=h;
 }
 function render(){
-  $('#chips').innerHTML=['',...items].map(n=>`<button data-k="${esc(n)}" aria-pressed="${n===sel}">${esc(n||'メモ')}</button>`).join('')+'<button data-cfg>項目を編集</button>';
+  const og=(l,list,t)=>`<optgroup label="${l}">${list.map(n=>`<option value="${t}:${esc(n)}">${esc(n)}</option>`).join('')}</optgroup>`;
+  $('#cat').innerHTML=`<option value="n:">メモ</option>${og('勉強',C.subs,'s')}${og('生活',C.life,'l')}${og('記録項目',items,'n')}`;
+  $('#cat').value=sel;if(!$('#cat').value)$('#cat').value='n:';
+  goalsView();
   statusView();weekView();stats();study();exam();timers();
 }
 
 function open(html){const s=$('#sheet');s.innerHTML=html+'<p id="err" role="alert"></p>';if(!s.open)s.showModal();s.scrollTop=0;$('#cancel').onclick=()=>s.close()}
 const buttons=extra=>`<menu>${extra}<button id="cancel">閉じる</button><button id="save" class="primary">保存</button></menu>`;
 function edit(r,isNew){
+  if(r.g){editGoal(r,isNew);return}
   if(r.a!=null){editAct(r,isNew);return}
   const s=r.s!=null,dt=(id,label,v)=>`<label>${label}<input id="${id}" type="datetime-local" value="${local(v)}"></label>`;
   const opts=[...new Set(['',...items,r.k||''])].map(n=>`<option value="${esc(n)}"${n===(r.k||'')?' selected':''}>${esc(n||'メモ')}</option>`).join('');
-  open(`<h2>${s?'睡眠':'メモ・記録'}</h2>${s?dt('a','寝た',r.s)+dt('b','起きた',r.e):dt('a','時刻',r.t)+`<label>項目<select id="k">${opts}</select></label>`}<label>${s?'メモ(夢・汗・体感など)':'内容'}<textarea id="m" rows="4">${esc(s?r.memo:r.v)}</textarea></label>`+buttons((isNew&&!s?'<button id="slp">睡眠を追加</button><button id="act">勉強・活動を追加</button>':'')+(isNew?'':'<button id="del">削除</button>')));
+  open(`<h2>${s?'睡眠':'メモ・記録'}</h2>${s?dt('a','寝た',r.s)+dt('b','起きた',r.e):dt('a','開始',r.t)+dt('b','終了(任意)',r.z)+`<label>項目<select id="k">${opts}</select></label>`}<label>${s?'メモ(夢・汗・体感など)':'内容'}<textarea id="m" rows="4">${esc(s?r.memo:r.v)}</textarea></label>`+buttons((isNew&&!s?'<button id="slp">睡眠を追加</button><button id="act">勉強・活動を追加</button><button id="ng">目標を追加</button>':'')+(isNew?'':'<button id="del">削除</button>')));
+  if($('#ng'))$('#ng').onclick=()=>editGoal({id:r.id,g:1,t:day0(r.t),d:dk(r.t),n:'',u:'チェック'},true);
   if($('#act'))$('#act').onclick=()=>editAct({id:r.id,t:r.t,z:r.t+36e5,a:C.subs[0]||C.life[0]||'活動',st:C.subs.length?1:0},true);
   if($('#slp'))$('#slp').onclick=()=>{$('#sheet').close();edit({id:r.id,s:r.t,e:r.t+36e5},true)};
   if($('#del'))$('#del').onclick=e=>{
@@ -224,9 +241,9 @@ function edit(r,isNew){
   };
   $('#save').onclick=()=>{
     const a=new Date($('#a').value).getTime(),m=$('#m').value.trim();
-    const b=s&&$('#b').value?new Date($('#b').value).getTime():null;
+    const b=$('#b').value?new Date($('#b').value).getTime():null;
     if(!a||(b&&b<=a)){$('#err').textContent='時刻を確認してください(起きた時刻は寝た時刻より後)';return}
-    put(s?{id:r.id,s:a,...(b&&{e:b}),memo:m}:{id:r.id,t:a,k:$('#k').value,v:m});$('#sheet').close();
+    put(s?{id:r.id,s:a,...(b&&{e:b}),memo:m}:{id:r.id,t:a,...(b&&{z:b}),k:$('#k').value,v:m});$('#sheet').close();
   };
 }
 function config(){
@@ -255,12 +272,13 @@ function timers(){
   const n=running(),chip=(a,st)=>{const on=n&&n.a===a;return `<button data-act="${esc(a)}" data-st="${st}" aria-pressed="${!!on}">${esc(a)}${on?' '+dur(Date.now()-n.t):''}</button>`};
   $('#timers').innerHTML=`<small>タイマー(押すと開始、もう一度押すと終了)</small><div class="flex">${C.subs.map(a=>chip(a,1)).join('')}</div><div class="flex">${C.life.map(a=>chip(a,0)).join('')}<button data-cfg>教科・目標を編集</button></div>`;
 }
+
 function editAct(r,isNew){
   const names=[...C.subs.map(a=>[a,1]),...C.life.map(a=>[a,0])];
   if(!names.some(x=>x[0]===r.a))names.push([r.a,r.st]);
-  open(`<h2>勉強・活動</h2><label>内容<select id="k">${names.map(([a],i)=>`<option value="${i}"${a===r.a?' selected':''}>${esc(a)}</option>`).join('')}</select></label>${dt('a','開始',r.t)}${dt('b','終了',r.z)}`+buttons(isNew?'':'<button id="del">削除</button>'));
+  open(`<h2>勉強・活動</h2><label>内容<select id="k">${names.map(([a],i)=>`<option value="${i}"${a===r.a?' selected':''}>${esc(a)}</option>`).join('')}</select></label>${dt('a','開始',r.t)}${dt('b','終了',r.z)}<label>メモ<textarea id="m" rows="3">${esc(r.memo)}</textarea></label>`+buttons(isNew?'':'<button id="del">削除</button>'));
   if($('#del'))$('#del').onclick=e=>{if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='もう一度押すと削除';return}R=R.filter(x=>x.id!==r.id);persist([mk(r)]);render();$('#sheet').close()};
-  $('#save').onclick=()=>{const a=Date.parse($('#a').value),z=Date.parse($('#b').value)||null;if(!a||(z&&z<=a)){$('#err').textContent='時刻を確認してください';return}const [n,st]=names[$('#k').value];put({id:r.id,t:a,...(z&&{z}),a:n,st});$('#sheet').close()};
+  $('#save').onclick=()=>{const a=Date.parse($('#a').value),z=Date.parse($('#b').value)||null;if(!a||(z&&z<=a)){$('#err').textContent='時刻を確認してください';return}const [n,st]=names[$('#k').value];put({id:r.id,t:a,...(z&&{z}),a:n,st,memo:$('#m').value.trim()});$('#sheet').close()};
 }
 function day(a){
   const b=addD(a,1),now=Date.now(),ov=(x,y)=>Math.max(0,Math.min(y??now,b)-Math.max(x,a));
@@ -286,11 +304,11 @@ const diff=(v,g)=>`${v<g*36e5?'−':'+'}${dur(Math.abs(v-g*36e5))}`;
 const firstDay=()=>R.length?day0(Math.min(...R.map(at))):day0();
 function study(){
   const t=day0(),mon=addD(t,-((new Date(t).getDay()+6)%7));
-  let h='<h2>勉強(直近4週、マスの数字は時間)</h2>';
+  let h=allGoals()+'<h2>勉強(直近4週、マスの数字は時間)</h2>';
   for(let w=0;w<4;w++){
     let total=0,cells='';
-    for(let i=0;i<7;i++){const a=addD(mon,i-7*w),v=day(a).study;total+=v;cells+=`<button class="sq" data-day="${a}"${a>t?' disabled':''} style="--f:${Math.min(100,v/(C.goal.study*36e5||1)*100)}%"><small>${md(a).split('(')[0]}</small>${v?(v/36e5).toFixed(1):'–'}</button>`}
-    h+=`<div class="wkrow">${cells}<b>計${(total/36e5).toFixed(1)}h</b></div>`;
+    for(let i=0;i<7;i++){const a=addD(mon,i-7*w),v=day(a).study;total+=v;cells+=`<button class="sq" data-day="${a}"${a>t?' disabled':''} style="--f:${Math.min(100,v/((rangeGoal(a,a)??C.goal.study)*36e5||1)*100)}%"><small>${md(a).split('(')[0]}</small>${v?(v/36e5).toFixed(1):'–'}</button>`}
+    h+=`<div class="wkrow">${cells}<b>計${(total/36e5).toFixed(1)}h${rangeGoal(addD(mon,-7*w),addD(mon,6-7*w))?`<br>/${rangeGoal(addD(mon,-7*w),addD(mon,6-7*w))}h`:''}</b></div>`;
   }
   const first=firstDay(),all=[...Array(range)].map((_,i)=>addD(t,-i)).filter(a=>a>=first).map(a=>[a,day(a)]);
   const past=all.length>1?all.slice(1):all,n=past.length||1,T=merge(past.map(x=>x[1]));
@@ -301,26 +319,87 @@ function study(){
 function dayView(a){
   const m=day(a),b=addD(a,1),l=sleeps();
   const rows=R.filter(r=>r.s!=null?r.s<b&&(r.e??Date.now())>a:at(r)>=a&&at(r)<b).sort((x,y)=>at(x)-at(y));
-  open(`<h2>${md(a)}の詳細</h2>${stack(m)}${legend(m)}<p>勉強は目標${C.goal.study}hに対して${diff(m.study,C.goal.study)}</p>${subBars(m.sub)}${rows.map(r=>row(r,l)).join('')}<menu><button id="cancel">閉じる</button></menu>`);
+  open(`<h2>${md(a)}の詳細</h2>${stack(m)}${legend(m)}<p>勉強は目標${rangeGoal(a,a)??C.goal.study}hに対して${diff(m.study,rangeGoal(a,a)??C.goal.study)}</p>${subBars(m.sub)}${rows.map(r=>row(r,l)).join('')}<menu><button id="cancel">閉じる</button></menu>`);
 }
 function text(all){
   const l=sleeps(),out=[];let last='';
   if(all){
-    out.push('受験生活の記録です。勉強の戦略と生活の改善点を一緒に考えてください。','','【受験日】',...C.exams.map(x=>`${x.n} ${x.d}(あと${left(x.d)}日)${x.top?' 最重要':''}`),'',`【1日の目標】勉強${C.goal.study}h 睡眠${C.goal.sleep}h ケータイ${C.goal.phone}h以内`,'','【直近30日の集計(0時〜24時)】');
+    out.push('受験生活の記録です。勉強の戦略と生活の改善点を一緒に考えてください。','','【受験日】',...C.exams.map(x=>`${x.n} ${x.d}(あと${left(x.d)}日)${x.top?' 最重要':''}`),'','【今の目標】',...R.filter(r=>r.g&&r.d>=dk(Date.now())).map(g=>`${g.n}(〜${g.d}) ${gInfo(g).line}`),'',`【1日の目標】勉強${C.goal.study}h 睡眠${C.goal.sleep}h ケータイ${C.goal.phone}h以内`,'','【直近30日の集計(0時〜24時)】');
     const list=o=>Object.entries(o).map(([k,v])=>` ${k}${dur(v)}`).join('');
     for(let a=Math.max(firstDay(),addD(day0(),-29));a<=day0();a=addD(a,1)){const m=day(a);out.push(`${md(a)} 睡眠${dur(m.sleep)} / 勉強${dur(m.study)}(${list(m.sub).trim()}) /${list(m.life)} / 未記録${dur(m.none)}`)}
     out.push('','【時系列の全記録】');
   }
-  R.filter(r=>all||!r.a).sort((a,b)=>at(a)-at(b)).forEach(r=>{
+  R.filter(r=>all||!(r.a||r.g)).sort((a,b)=>at(a)-at(b)).forEach(r=>{
     if(dk(at(r))!==last){last=dk(at(r));out.push(`\n${last}(${md(at(r)).split('(')[1]}`)}
-    if(r.a){out.push(`  ${hm(r.t)}〜${r.z?hm(r.z):''} [${r.a}] ${r.z?dur(r.z-r.t):'計測中'}`);return}
-    if(r.s==null){out.push(`  ${hm(r.t)} [${r.k||'メモ'}] ${r.v}`);return}
+    if(r.a){out.push(`  ${hm(r.t)}〜${r.z?hm(r.z):''} [${r.a}] ${r.z?dur(r.z-r.t):'計測中'} ${r.memo||''}`);return}
+    if(r.g){out.push(`  [目標] ${r.n}(〜${r.d}) ${gInfo(r).line}`);return}
+    if(r.s==null){out.push(`  ${hm(r.t)}${r.z?`〜${hm(r.z)}(${dur(r.z-r.t)})`:''} [${r.k||'メモ'}] ${r.v}`);return}
     const w=awake(r,l);if(w!=null)out.push(`  起床${dur(w)}`);
     out.push(`  ${hm(r.s)}〜${r.e?`${dk(r.e)!==dk(r.s)?md(r.e)+' ':''}${hm(r.e)} 睡眠(${dur(r.e-r.s)})`:'睡眠中'} ${r.memo||''}`);
   });
   return out.join('\n').trim();
 }
 
+const D=x=>new Date(x+'T00:00').getTime();
+const rangeGoal=(a,b)=>R.find(r=>r.g&&r.u==='時間'&&!r.sub&&dk(r.t)===dk(a)&&r.d===dk(b))?.q;
+function gInfo(g){
+  if(g.u==='チェック')return{line:g.ok?'達成':''};
+  const a=day0(g.t),b=D(g.d),t=day0(),time=g.u==='時間';
+  const total=Math.round((b-a)/864e5)+1,passed=Math.max(0,Math.min(total,Math.round((t-a)/864e5)+1));
+  const cur=time?sum(R.filter(r=>r.a&&r.st&&(!g.sub||r.a===g.sub)).map(r=>Math.max(0,Math.min(r.z??Date.now(),addD(b,1))-Math.max(r.t,a))))/36e5:g.c??g.f;
+  const from=time?0:g.f,all=g.q-from,got=cur-from,rest=all-got,gap=got-all*passed/total;
+  const f=v=>time?dur(Math.abs(v)*36e5):`${Math.round(Math.abs(v)*10)/10}${g.u}`;
+  let line=`${f(cur)} / ${f(g.q)}`;
+  if(g.ok||rest<=0)line+=' 達成';
+  else if(t>b)line+=` 期限切れ(残り${f(rest)})`;
+  else if(t<a)line+=' 開始前';
+  else if(total>1)line+=` 予定より${gap<0?'−':'+'}${f(gap)}、残りは1日${f(rest/Math.round((b-t)/864e5+1))}`;
+  else line+=` あと${f(rest)}`;
+  return{line,pct:Math.max(0,Math.min(100,got/all*100))||0};
+}
+function goalRow(g){
+  const{line,pct}=gInfo(g);
+  return `<div class="goal"><button data-chk="${esc(g.id)}" aria-pressed="${!!g.ok}" aria-label="達成">✓</button><button class="gbody" data-id="${esc(g.id)}"><b>${esc(g.n)}</b><small>${md(g.t)}${dk(g.t)!==g.d?`〜${md(D(g.d))}`:''} ${esc(g.sub||'')} ${line}</small>${pct!=null?`<span class="meter"><i style="width:${pct}%"></i></span>`:''}</button></div>`;
+}
+function goalsView(){
+  const t=dk(Date.now()),l=R.filter(r=>r.g&&r.d>=t).sort((a,b)=>a.d.localeCompare(b.d));
+  $('#goals').innerHTML=`<div class="flex week"><b>目標・意識すること</b><button data-goal>＋目標</button></div>${l.map(goalRow).join('')}`;
+}
+function allGoals(){
+  const t=dk(Date.now()),l=R.filter(r=>r.g).sort((a,b)=>(a.d<t)-(b.d<t)||b.d.localeCompare(a.d)).slice(0,30);
+  return `<h2>目標の進み具合</h2>${l.map(goalRow).join('')||'<p>記録タブの「＋目標」で追加できます。</p>'}`;
+}
+function editGoal(g,isNew){
+  const opt=(l,v)=>l.map(x=>`<option${x===v?' selected':''}>${esc(x)}</option>`).join('');
+  const inp=(id,l,v,type='number')=>`<label>${l}<input id="${id}" type="${type}" step="any" value="${esc(v??'')}"></label>`;
+  open(`<h2>目標</h2>${inp('gn','内容(例: 青チャート、見直しを意識)',g.n,'text')}<div class="flex">${inp('gs','開始',dk(g.t),'date')}${inp('gd','期限',g.d,'date')}</div><div class="flex"><button id="gtoday">今日だけ</button><button id="gweek">今週</button></div><label>測り方<select id="gu">${opt(['チェック','時間','ページ','問','語','章'],g.u)}</select></label><div id="gqw">${inp('gq','目標(ページは到達ページ)',g.q||'')}</div><label id="gsw">教科<select id="gsub"><option value="">全教科</option>${opt(C.subs,g.sub)}</select></label><div id="gpw" class="flex">${inp('gf','開始時点',g.f)}${inp('gc','現在',g.c)}</div>`+buttons(isNew?'':'<button id="del">削除</button>'));
+  const sync=()=>{const u=$('#gu').value;$('#gqw').hidden=u==='チェック';$('#gsw').hidden=u!=='時間';$('#gpw').hidden=u==='チェック'||u==='時間'};
+  $('#gu').onchange=sync;sync();
+  $('#gtoday').onclick=()=>$('#gs').value=$('#gd').value=dk(Date.now());
+  $('#gweek').onclick=()=>{const m=addD(day0(),-((new Date().getDay()+6)%7));$('#gs').value=dk(m);$('#gd').value=dk(addD(m,6))};
+  if($('#del'))$('#del').onclick=e=>{if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='もう一度押すと削除';return}R=R.filter(x=>x.id!==g.id);persist([mk(g)]);render();$('#sheet').close()};
+  $('#save').onclick=()=>{
+    const n=$('#gn').value.trim(),a=$('#gs').value,d=$('#gd').value,u=$('#gu').value,q=u==='チェック'?0:+$('#gq').value,c=$('#gc').value;
+    if(!n||!a||!d||d<a||(u!=='チェック'&&!(q>0))){$('#err').textContent='内容、期間、目標の量を確認してください';return}
+    put({id:g.id,g:1,t:D(a),d,n,u,q,sub:u==='時間'?$('#gsub').value:'',f:+$('#gf').value||0,c:c===''?null:+c,ok:!!g.ok});$('#sheet').close();
+  };
+}
+function span(str){
+  const x=str.normalize('NFKC').replace(/\s/g,'').replace(/分間$/,'分');
+  if(!x)return null;
+  const now=Date.now(),T='(\\d{1,2})[:時](\\d{1,2})?分?';
+  let m=x.match(RegExp(`^${T}[〜~ー–-]${T}$`));
+  if(m){
+    const on=(h,i)=>new Date(now).setHours(+h,+i||0,0,0);
+    let a=on(m[1],m[2]),b=on(m[3],m[4]);
+    if(b<=a)a=addD(a,-1);
+    if(b>now+6e4){a=addD(a,-1);b=addD(b,-1)}
+    return[a,b];
+  }
+  m=x.match(/^(?:([\d.]+)(?:時間|h))?(?:(\d+)(?:分|m)?|(半))?$/i);
+  const min=m&&Math.round((+m[1]||0)*60+(+m[2]||0)+(m[3]?30:0));
+  return min?[now-min*6e4,now]:undefined;
+}
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;const d=b.dataset;
   if(d.tab){[0,1,2].forEach(i=>$('#t'+i).hidden=i!=d.tab);document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-pressed',x===b));scrollTo(0,0)}
@@ -328,11 +407,13 @@ document.addEventListener('click',e=>{
   else if(d.week){week=Math.min(0,week+ +d.week);weekView()}
   else if(d.k!=null){sel=d.k;render()}
   else if(d.cfg!=null){if(ok())config()}
-  else if(d.act!=null){if(ok()){const n=running(),t=Date.now();if(n)put({...n,z:t});if(!n||n.a!==d.act)put({id:uid(),t,a:d.act,st:+d.st})}}
+  else if(d.act!=null){if(ok()){const n=running(),t=Date.now();if(n)put({...n,z:t});if(n&&n.a===d.act)editAct({...n,z:t});else put({id:uid(),t,a:d.act,st:+d.st})}}
   else if(d.day){if(ok())dayView(+d.day)}
   else if(d.exams!=null){if(ok())exams()}
   else if(d.top!=null){C.exams.forEach((x,i)=>x.top=i==d.top);saveC();exams()}
   else if(d.rm!=null){if(!d.sure){d.sure=1;b.textContent='もう一度';return}C.exams.splice(+d.rm,1);saveC();exams()}
+  else if(d.chk){if(ok()){const g=R.find(r=>r.id===d.chk);put({...g,ok:!g.ok})}}
+  else if(d.goal!=null){if(ok())editGoal({id:uid(),g:1,t:day0(),d:dk(Date.now()),n:'',u:'チェック'},true)}
   else if(d.id){if(ok())edit(R.find(r=>r.id===d.id))}
   else if(d.new){if(ok())edit({id:uid(),t:+d.new===day0()?Date.now():+d.new+432e5,k:'',v:''},true)}
 });
@@ -340,10 +421,16 @@ $('#main').onclick=()=>{
   if(!ok())return;const o=R.find(r=>r.s!=null&&!r.e);
   if(o){const r={...o,e:Date.now()};put(r);edit(r)}else{const n=running();if(n)put({...n,z:Date.now()});put({id:uid(),s:Date.now()});msg('おやすみなさい')}
 };
+$('#cat').onchange=()=>sel=$('#cat').value;
 $('#add').onclick=()=>{
-  const v=$('#q').value.trim();if(!ok())return;
-  if(!v&&!sel){msg('メモを入力してください');return}
-  week=0;put({id:uid(),t:Date.now(),k:sel,v});$('#q').value='';msg('記録しました');
+  if(!ok())return;
+  const v=$('#q').value.trim(),w=span($('#len').value),c=$('#cat').value||'n:',type=c[0],name=c.slice(2);
+  if(w===undefined){msg('時間は「20分」「13:00〜13:20」の形で入れてください');return}
+  if(type!=='n'&&!w){msg('時間を入れてください(例: 20分)');return}
+  if(type==='n'&&!v&&!name&&!w){msg('内容を入力してください');return}
+  week=0;
+  put(type==='n'?{id:uid(),t:w?w[0]:Date.now(),...(w&&{z:w[1]}),k:name,v}:{id:uid(),t:w[0],z:w[1],a:name,st:type==='s'?1:0,memo:v});
+  $('#q').value=$('#len').value='';msg('記録しました');
 };
 $('#txt').onclick=()=>{if(ok())$('#out').value=text()};
 $('#ai').onclick=()=>{if(ok())$('#out').value=text(true)};
@@ -359,7 +446,7 @@ $('#imp').onclick=()=>{
 };
 if(!window.claude&&location.protocol==='https:')navigator.serviceWorker?.register('sw.js').catch(()=>{});
 navigator.storage?.persist?.();
-setInterval(()=>{statusView();timers();exam()},30000);
+setInterval(()=>{statusView();timers();exam();goalsView()},30000);
 setTimeout(()=>{if(!ready)msg('読み込みに時間がかかっています')},10000);
 (async()=>{
   try{
