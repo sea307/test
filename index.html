@@ -1,9 +1,12 @@
 <!doctype html>
 <html lang="ja">
 <head>
-<link rel="manifest" href="manifest.json">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="theme-color" content="#23285a">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>ねむり帳</title>
 <meta name="claude:search" content="睡眠時間を記録するアプリ。寝る・起きたのボタンで日時を自動記録し、受験日カウントダウン、参考書ごとの勉強タイマー、日ごと週ごとの目標と進み具合、参考書の予定表と試験日からの逆算分析、週表示の24時間タイムライン、睡眠と勉強の統計、自由な項目と日記メモ、テキストやJSONの書き出しができる。睡眠日誌、sleep tracker。">
 <style>
@@ -93,11 +96,17 @@ menu{justify-content:flex-end}
 #toast{position:fixed;left:12px;right:12px;bottom:calc(64px + env(safe-area-inset-bottom,0px));text-align:center;pointer-events:none;font-weight:700}
 #toast span{background:var(--ink);color:var(--bg);border-radius:8px;padding:6px 12px}
 [hidden]{display:none!important}
+.run{display:flex;gap:10px;align-items:center;border:2px solid var(--study);border-radius:12px;padding:8px 10px;margin-bottom:8px}
+.run span{flex:1;min-width:0}
+.run small{display:block}
+.run strong{font-size:28px;color:var(--study)}
+.alert{border:2px solid var(--note);border-radius:12px;padding:8px 12px;margin:0 0 10px;font-size:13px}
 </style>
 </head>
 <body>
 <main>
 <div id="t0">
+  <div id="warn" class="alert" hidden></div>
   <div id="exam"></div>
   <div class="card" id="now"><div id="label">読み込み中</div><div id="big">–</div><button id="main" class="primary">寝る</button></div>
   <div class="card"><h2>タイマー(押して開始、もう一度で終了)</h2><div id="timers"></div></div>
@@ -117,7 +126,7 @@ menu{justify-content:flex-end}
   <div id="stats"></div>
 </div>
 <div id="t2" hidden>
-  <div class="card"><h2>設定</h2><div class="flex"><button data-cfg>項目と1日の目標</button><button data-exams>受験日</button></div></div>
+  <div class="card"><h2>設定</h2><small id="sinfo"></small><div class="flex"><button data-cfg>項目と1日の目標</button><button data-exams>受験日</button></div></div>
   <div class="card"><h2>書き出し・読み込み</h2>
     <div class="flex"><button id="ai" class="primary">AI相談用(全部)</button><button id="txt">睡眠とメモだけ</button><button id="json">JSONバックアップ</button></div>
     <textarea id="out" rows="14" aria-label="出力と読み込み" placeholder="ここに出力されます。JSONを貼り付けて読み込むこともできます。"></textarea>
@@ -291,8 +300,8 @@ function migrate(){ // 旧「教科」欄を参考書に引き継ぐ(初期の5�
   persist(keys);
 }
 function timers(){
-  const n=running(),chip=(attr,label,on)=>`<button ${attr} aria-pressed="${!!on}">${esc(label)}${on?' '+dur(Date.now()-n.t):''}</button>`;
-  $('#timers').innerHTML=`<small>勉強</small><div class="chips">${books().map(x=>chip(`data-go="${esc(x.id)}"`,x.n,n&&n.st&&ofBook(n,x))).join('')}<button data-addtask>＋参考書</button></div><small>生活</small><div class="chips">${C.life.map(k=>chip(`data-act="${esc(k)}" data-st="0"`,k,n&&!n.st&&n.a===k)).join('')}<button data-cfg>編集</button></div>`;
+  const n=running(),chip=(attr,label,on)=>`<button ${attr} aria-pressed="${!!on}">${esc(label)}</button>`;
+  $('#timers').innerHTML=`${n?`<div class="run"><span><b>${esc(nameOf(n))}</b><small>${md(n.t)} ${hm(n.t)}開始</small></span><strong data-since="${n.t}">${clock(Date.now()-n.t)}</strong><button data-stop class="primary">終了</button></div>`:''}<small>勉強</small><div class="chips">${books().map(x=>chip(`data-go="${esc(x.id)}"`,x.n,n&&n.st&&ofBook(n,x))).join('')}<button data-addtask>＋参考書</button></div><small>生活</small><div class="chips">${C.life.map(k=>chip(`data-act="${esc(k)}" data-st="0"`,k,n&&!n.st&&n.a===k)).join('')}<button data-cfg>編集</button></div>`;
 }
 function editAct(r,isNew){
   const list=[...R.filter(x=>x.p&&(!x.ok||x.id===r.pid)).map(x=>[x.n,1,x.id]),...C.life.map(k=>[k,0])];
@@ -484,6 +493,20 @@ function bulk(){
     persist(keys);render();$('#sheet').close();
   };
 }
+function loadLocal(){try{const d=JSON.parse(localStorage.getItem('nemuri'));if(d&&d.R){R=d.R;items=d.items||items;C={...C,...d.C}}}catch{}}
+const clock=ms=>{const s=Math.max(0,Math.floor(ms/1000));return `${Math.floor(s/3600)}:${p(Math.floor(s/60)%60)}:${p(s%60)}`};
+function storeInfo(){
+  const app=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+  $('#sinfo').textContent=`保存先: ${col?'Claudeのアカウント':app?'この端末(ホーム画面アプリ)':'この端末(ブラウザ)'}、記録${R.length}件`;
+  $('#warn').hidden=!!window.claude||!/Line\/|FBAN|FBAV|Instagram|Twitter|; wv\)/.test(navigator.userAgent);
+  $('#warn').textContent='アプリ内ブラウザでは記録が消えることがあります。SafariかChromeで開いてください。';
+}
+// 画面に戻ったら保存内容を読み直す(古い画面のデータで上書きしないため)
+function resume(){if(!ready||document.hidden)return;if(!col)loadLocal();render();storeInfo()}
+document.addEventListener('visibilitychange',resume);
+addEventListener('pageshow',resume);
+addEventListener('storage',e=>{if(e.key==='nemuri')resume()});
+setInterval(()=>document.querySelectorAll('[data-since]').forEach(el=>el.textContent=clock(Date.now()-el.dataset.since)),1000);
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;const d=b.dataset;
   if(d.tab){[0,1,2,3].forEach(i=>$('#t'+i).hidden=i!=d.tab);document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-pressed',x===b));scrollTo(0,0)}
@@ -495,6 +518,7 @@ document.addEventListener('click',e=>{
   else if(d.exams!=null){if(ok())exams()}
   else if(d.top!=null){C.exams.forEach((x,i)=>x.top=i==d.top);saveC();exams()}
   else if(d.rm!=null){if(!d.sure){d.sure=1;b.textContent='もう一度';return}C.exams.splice(+d.rm,1);saveC();exams()}
+  else if(d.stop!=null){if(ok()){const n=running();if(n){const r={...n,z:Date.now()};put(r);editAct(r)}}}
   else if(d.done){if(ok()){const x=R.find(r=>r.id===d.done);put({...x,ok:!x.ok})}}
   else if(d.go){if(ok()){const n=running(),t=Date.now(),x=R.find(r=>r.id===d.go);if(n)put({...n,z:t});if(n&&n.st&&ofBook(n,x))editAct({...n,z:t});else put({id:uid(),t,a:x.n,st:1,pid:x.id})}}
   else if(d.addtask!=null){if(ok())editTask({id:uid(),t:day0(),sub:'',d:''},true)}
@@ -541,8 +565,8 @@ setTimeout(()=>{if(!ready)msg('読み込みに時間がかかっています')},
     const id=user&&await user.id();
     if(db&&id){col=db.collection('data/users/'+id);col.onSnapshot(apply,()=>msg('読み込めませんでした。開き直してください'));col.get().then(s=>{if(!ready)apply(s)}).catch(()=>{});return}
   }catch{}
-  try{const d=JSON.parse(localStorage.getItem('nemuri'));if(d){R=d.R;items=d.items;C={...C,...d.C}}}catch{}
-  ready=true;render();msg('この端末の中だけに保存します');
+  loadLocal();
+  ready=true;render();storeInfo();msg('この端末の中だけに保存します');
 })();
 </script>
 </body>
